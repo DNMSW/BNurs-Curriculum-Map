@@ -1,0 +1,23 @@
+{
+ "title": "Bachelor of Nursing (Hons) BNurs / Masters in Nursing MNurs (Adult, Child, Mental Health)",
+ "codes": "Academic Programme Code BNURS 08608 | MNurs 10064. UCAS B740 / B731 / B761",
+ "accreditation": "Nursing and Midwifery Council (NMC)",
+ "awards": "BNurs (Hons) or MNurs, each with eligibility to register with the NMC (Adult, Children's or Mental Health nursing).",
+ "sources": [
+  {
+   "doc": "BNurs MNurs Programme Specification",
+   "date": "September 2021"
+  },
+  {
+   "doc": "BNurs Programme Amendment (four unit modifications: NURS10042, NURS31360, NURS41012, NURS31301)",
+   "date": "Implemented 29 September 2025"
+  },
+  {
+   "doc": "Unit specifications, Quality Assurance library (current versions)",
+   "date": "Downloaded 7 December 2026"
+  }
+ ],
+ "coreStatement": "All units in the BNurs programme are core, with the exception of the discovery units. Students choose two discovery units (10 credits each) in Year 2, or may take one 10-credit Level 5 UCIL unit as part of the discovery menu. (Programme specification, September 2021.)",
+ "mnursStatement": "MNurs students follow the BNurs programme in Years 1 to 3, taking NURS31342 Advancing Care in place of Year 3 Clinical Placement 3, then 120 Level 7 credits in Year 4: three 15-credit taught units, a 45-credit major project and a 30-credit clinical practice and portfolio unit. (Programme specification, September 2021.)",
+ "structureWarning": "The September 2021 programme specification lists some superseded unit codes and titles (for example NURS23101, NURS31302, Essential Skills for Nursing Students, Delivering Harm Free Care). The structure shown here uses the 2026-27 unit specifications and Canvas. Check whether a later consolidated programme specification or further amendments exist."
+}

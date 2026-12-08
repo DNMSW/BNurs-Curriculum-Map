@@ -573,3 +573,52 @@ main { max-width: 1280px; margin: 0 auto; padding: 1.5rem 2rem 3rem; }
   .stats-bar { gap: 0.5rem; }
   .stat { min-width: 90px; padding: 0.6rem 0.75rem; }
 }
+
+/* ── Spec rebuild (2026-12): confirmed vs requires-confirmation ─────────── */
+:root { --amber: #9a5b00; --amber-bg: #fff4dc; --amber-bd: #e8a93a; }
+.badge-confirm { color: var(--amber); background: var(--amber-bg); border: 1px solid var(--amber-bd); }
+.std-item.unconfirmed { border-left: 4px solid var(--amber-bd); background: #fffaf0; }
+.stat.unconfirmed .stat-num { color: var(--amber); }
+.ref-suggested { background: var(--amber-bg) !important; color: var(--amber) !important; border: 1px dashed var(--amber-bd) !important; }
+.chip-suggested { background: var(--amber-bg) !important; color: var(--amber) !important; border: 1px dashed var(--amber-bd) !important; }
+.suggest-row-label { font-size: 0.65rem; font-weight: 700; text-transform: uppercase; color: var(--amber); margin-right: 0.3rem; align-self: center; }
+.outcome-unconfirmed { border-left: 3px solid var(--amber-bd); padding-left: 0.6rem; background: #fffaf0; }
+.ref-none { font-size: 0.72rem; color: var(--muted); font-style: italic; }
+.spec-code { font-family: monospace; font-weight: 700; color: var(--purple); }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem; font-size: 0.8rem; background: var(--white); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem 0.8rem; margin-bottom: 1rem; }
+.legend-item { display: inline-flex; align-items: center; gap: 0.35rem; }
+.legend-toggle { margin-left: auto; display: inline-flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.unit-note { font-size: 0.8rem; color: #7a5200; background: #fff3cd; border-radius: 4px; padding: 0.4rem 0.6rem; margin-bottom: 0.6rem; }
+.archive-tag { font-size: 0.65rem; background: #fff3cd; color: #7a5200; border-radius: 3px; padding: 0 0.3rem; }
+.status-discovery { color: var(--purple); }
+.status-mnurs { color: #0b5c8a; }
+.assess-pre { white-space: pre-wrap; font-family: var(--font); font-size: 0.8rem; margin: 0.3rem 0 0; line-height: 1.45; }
+.struct-table { width: 100%; border-collapse: collapse; background: var(--white); font-size: 0.8rem; margin: 0.5rem 0 1rem; }
+.struct-table th { background: var(--purple); color: #fff; text-align: left; padding: 0.4rem 0.5rem; font-weight: 600; }
+.struct-table td { border-bottom: 1px solid var(--border); padding: 0.4rem 0.5rem; vertical-align: top; }
+.struct-table tr.row-unconfirmed td { background: #fffaf0; }
+.struct-table tr.row-gap td { background: var(--red-bg); }
+.sugg-text { color: var(--amber); }
+.small { font-size: 0.75rem; }
+.muted { color: var(--muted); }
+.spec-detail { margin-top: 0.8rem; }
+.spec-block { margin: 0.5rem 0; }
+.spec-block-hd { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--purple); }
+.spec-block-body { font-size: 0.85rem; white-space: pre-wrap; }
+.nav-btn-foi { border: 1px solid var(--gold) !important; }
+.foi-actions { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; }
+.foi-doc { background: var(--white); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem 2rem; }
+.foi-doc h2 { color: var(--purple); margin-bottom: 0.6rem; }
+.foi-doc h3 { color: var(--purple); margin: 1.6rem 0 0.6rem; border-bottom: 2px solid var(--purple); padding-bottom: 0.2rem; }
+.foi-doc h4 { margin: 1rem 0 0.3rem; }
+.foi-doc p { margin-bottom: 0.5rem; font-size: 0.88rem; }
+.foi-unit { border-top: 1px solid var(--border); padding-top: 0.6rem; margin-top: 0.8rem; }
+.foi-ilos { font-size: 0.85rem; margin: 0.3rem 0 0.6rem 1.4rem; }
+.foi-ilos li { margin-bottom: 0.25rem; }
+@media print {
+  header, .filter-bar, .main-nav, .no-print, .legend, #uom-badge { display: none !important; }
+  body { background: #fff; font-size: 11pt; }
+  .foi-doc { border: 0; padding: 0; }
+  .foi-unit, .struct-table tr { break-inside: avoid; }
+  .ref-suggested, .chip-suggested, .row-unconfirmed td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

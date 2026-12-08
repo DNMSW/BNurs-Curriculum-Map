@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BNurs Curriculum Mapping – University of Manchester</title>
+  <title>BNurs / MNurs Curriculum Mapping – University of Manchester</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -11,8 +11,8 @@
   <div class="header-inner">
     <img src="images/uom-logo.png" class="uom-logo" alt="University of Manchester" onerror="this.style.display='none'">
     <div class="header-text">
-      <h1>BNurs Curriculum Mapping</h1>
-      <p class="subtitle">University of Manchester &middot; School of Health Sciences &middot; NMC Future Nurse (2018)</p>
+      <h1>BNurs / MNurs Curriculum Mapping</h1>
+      <p class="subtitle">University of Manchester &middot; School of Health Sciences &middot; NMC Future Nurse (2018) &middot; Built from the approved unit specifications, 2026-27</p>
     </div>
   </div>
 </header>
@@ -50,7 +50,7 @@
   <span class="filter-divider" aria-hidden="true"></span>
   <div class="filter-group filter-group--search">
     <label>Keyword</label>
-    <input type="text" id="search" placeholder="Unit code or mapping ref (NMC/PO/PARE)&hellip;" autocomplete="off" />
+    <input type="text" id="search" placeholder="Unit code, title, outcome text or ref (NMC/PO)&hellip;" autocomplete="off" />
   </div>
 </div>
 
@@ -62,7 +62,8 @@
   <button class="nav-btn" data-view="programme" onclick="setView('programme', this)">Programme Outcomes</button>
   <button class="nav-btn" data-view="units" onclick="setView('units', this)">Units Overview</button>
   <button class="nav-btn" data-view="pare" onclick="setView('pare', this)">PARE Proficiencies</button>
-  <button class="nav-btn" data-view="assessments" onclick="setView('assessments', this)">&#9654; Assessment Map</button>
+  <button class="nav-btn" data-view="assessments" onclick="setView('assessments', this)">Assessments</button>
+  <button class="nav-btn nav-btn-foi" data-view="foi" onclick="setView('foi', this)">Information Request</button>
   <span class="nav-spacer"></span>
   <button class="nav-btn nav-btn-gaps" data-view="gaps" onclick="setView('gaps', this)">&#9651; Coverage Gaps</button>
   <button class="nav-btn export-btn" onclick="exportCSV()">&#8659; Export CSV</button>

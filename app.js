@@ -1,23 +1,34 @@
-let nmc = [], units = [], programme = [], pathways = [], pare = [];
+/* BNurs / MNurs Curriculum Mapping – University of Manchester
+ *
+ * Data (data/*.json) is built from the approved unit specifications by
+ * spec-extract-2026-12/build_data.py. Two kinds of mapping are kept apart everywhere:
+ *   confirmed  NMC refs printed in the approved unit specification     (solid colours)
+ *   suggested  drafted from the outcome wording, NOT in any spec       (amber, "requires confirmation")
+ * Programme outcome links are never in the unit specifications, so all of them are "suggested".
+ */
+let nmc = [], units = [], programme = [], pathways = {}, pare = [], progInfo = {};
 let currentView = 'nmc';
 let previousView = null;
 let selectedUnit = null;
-let filters = { pathway: 'bnurs', year: 'all', field: 'all', search: '' };
-const placementUnitCodes = ['NURS31311', 'NURS31312', 'NURS31322', 'NURS41010'];
-const placementMappingMessage = 'Clinical placement units are PARE-mapped only and are excluded from NMC and programme outcome mapping requirements.';
+let filters = { pathway: 'bnurs', year: 'all', field: 'all', search: '', suggested: true };
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const STATUS_LABEL = { core: 'Core', discovery: 'Discovery (option)', mnurs: 'MNurs only' };
 
 async function loadData() {
   try {
-    [programme, nmc, units, pathways, pare] = await Promise.all([
+    [programme, nmc, units, pathways, pare, progInfo] = await Promise.all([
       fetch('data/programmeOutcomes.json').then(r => r.json()),
       fetch('data/nmcStandards.json').then(r => r.json()),
       fetch('data/units.json').then(r => r.json()),
       fetch('data/pathways.json').then(r => r.json()).then(r => r.pathways),
-      fetch('data/pareStandards.json').then(r => r.json()).then(r => r.standards)
+      fetch('data/pareStandards.json').then(r => r.json()).then(r => r.standards),
+      fetch('data/programme.json').then(r => r.json())
     ]);
-    render();
     updateYear4Visibility();
+    render();
   } catch (e) {
+    console.error(e);
     document.getElementById('content').innerHTML =
       '<div class="empty"><p>Error loading data. Open this file via a local server (e.g. <code>npx serve .</code>) rather than directly in the browser.</p></div>';
   }
@@ -29,7 +40,10 @@ function updateYear4Visibility() {
     year4Btn.style.display = 'inline-block';
   } else {
     year4Btn.style.display = 'none';
-    if (filters.year === '4') filters.year = 'all';
+    if (filters.year === '4') {
+      filters.year = 'all';
+      document.querySelectorAll('.filter-btn[data-filter="year"]').forEach(b => b.classList.toggle('active', b.dataset.value === 'all'));
+    }
   }
 }
 
@@ -48,6 +62,7 @@ function showUnitDetail(code) {
   currentView = 'unit-detail';
   document.querySelectorAll('.nav-btn[data-view]').forEach(b => b.classList.remove('active'));
   render();
+  window.scrollTo(0, 0);
 }
 
 function goBack() {
@@ -60,92 +75,126 @@ function goBack() {
   render();
 }
 
+/* ── Mapping helpers ──────────────────────────────────── */
+const nmcConfirmed = o => o.nmc || [];
+const nmcSuggested = o => filters.suggested ? (o.nmcSuggested || []) : [];
+const poSuggested  = o => filters.suggested ? (o.poSuggested || []) : [];
+
+function inPathway(u, pw) { return (u.pathways || []).includes(pw || filters.pathway); }
+
 function getFilteredUnits() {
   const q = filters.search.toLowerCase();
-  const pathwayConfig = pathways[filters.pathway];
-  
   return units.filter(u => {
-    // Apply pathway filtering
-    if (filters.pathway === 'bnurs' && pathwayConfig.excludeUnits.includes(u.code)) return false;
-    if (filters.pathway === 'mnurs' && !pathwayConfig.years.includes(u.year)) return false;
-    
-    // Apply year filtering
+    if (!inPathway(u)) return false;
     if (filters.year !== 'all' && u.year !== +filters.year) return false;
-    
-    // Apply field filtering
     if (filters.field !== 'all') {
       const f = u.fields || [];
       if (!f.includes(filters.field) && !f.includes('All')) return false;
     }
-    
-    // Apply search filtering
     if (q) {
-      const inCode  = u.code.toLowerCase().includes(q);
-      const inTitle = u.title.toLowerCase().includes(q);
-      const inNmc   = u.outcomes.some(o => (o.nmc || []).some(n => n.toLowerCase().includes(q)));
-      const inPo    = u.outcomes.some(o => (o.po  || []).some(p => p.toLowerCase().includes(q)));
-      const inText  = u.outcomes.some(o => o.text.toLowerCase().includes(q));
-      if (!inCode && !inTitle && !inNmc && !inPo && !inText) return false;
+      const refs = u.outcomes.flatMap(o => [...(o.nmc || []), ...(o.nmcSuggested || []), ...(o.poSuggested || [])]).map(x => x.toLowerCase());
+      const hit = u.code.toLowerCase().includes(q) || u.title.toLowerCase().includes(q) ||
+        refs.some(r => r.includes(q)) || u.outcomes.some(o => o.text.toLowerCase().includes(q));
+      if (!hit) return false;
     }
     return true;
   });
 }
 
-function getPlacementUnits() {
-  const pathwayConfig = pathways[filters.pathway];
-  
-  return units.filter(u => {
-    if (!placementUnitCodes.includes(u.code)) return false;
-    if (filters.pathway === 'bnurs' && pathwayConfig.excludeUnits.includes(u.code)) return false;
-    return true;
-  });
+/* coverage[ref] = { confirmed: [units], suggested: [units] } */
+function coverage(unitList, kind) {
+  const cov = {};
+  const add = (ref, u, type) => {
+    cov[ref] = cov[ref] || { confirmed: [], suggested: [] };
+    if (!cov[ref][type].find(x => x.code === u.code)) cov[ref][type].push(u);
+  };
+  unitList.forEach(u => u.outcomes.forEach(o => {
+    if (kind === 'nmc') {
+      nmcConfirmed(o).forEach(r => add(r, u, 'confirmed'));
+      nmcSuggested(o).forEach(r => add(r, u, 'suggested'));
+    } else {
+      poSuggested(o).forEach(r => add(r, u, 'suggested'));
+    }
+  }));
+  Object.values(cov).forEach(c => { c.suggested = c.suggested.filter(u => !c.confirmed.find(x => x.code === u.code)); });
+  return cov;
 }
 
-function ycls(year) { return ["", "y1", "y2", "y3", "y4"][year] || ''; }
-
-function isPlacementUnit(u) {
-  return !!u && placementUnitCodes.includes(u.code);
+function statusOf(c) {
+  if (c && c.confirmed.length) return 'confirmed';
+  if (c && c.suggested.length) return 'suggested';
+  return 'gap';
 }
 
-function outcomeFlags(o, u) {
-  if (isPlacementUnit(u)) return '';
-  const flags = [];
-  if (o.flag_missing_nmc) flags.push('<span class="outcome-flag flag-nmc" title="No NMC standard mapping — requires explicit mapping">&#9888; No NMC mapping</span>');
-  if (!(o.po || []).length) flags.push('<span class="outcome-flag flag-po" title="No programme outcome mapping — requires explicit mapping">&#9888; No PO mapping</span>');
-  return flags.length ? `<div class="outcome-flag-row">${flags.join('')}</div>` : '';
+const BADGE = {
+  confirmed: '<span class="badge badge-ok">confirmed</span>',
+  suggested: '<span class="badge badge-confirm" title="Only suggested mappings: not in any approved unit specification">requires confirmation</span>',
+  gap: '<span class="badge badge-gap">gap</span>'
+};
+
+function ycls(year) { return ['', 'y1', 'y2', 'y3', 'y4'][year] || ''; }
+
+function unitChip(u, suggested) {
+  const d = u.status === 'discovery' ? ' discovery' : '';
+  const s = suggested ? ' chip-suggested' : '';
+  const t = esc(u.title) + (suggested ? ' (suggested mapping, requires confirmation)' : '');
+  return `<span class="chip ${ycls(u.year)}${d}${s} chip-link" title="${t}" onclick="showUnitDetail('${u.code}')">${u.code}</span>`;
 }
 
-function unitChip(u) {
-  const d = u.discovery ? ' discovery' : '';
-  return `<span class="chip ${ycls(u.year)}${d} chip-link" title="${u.title}" onclick="showUnitDetail('${u.code}')">${u.code}</span>`;
+function chipRows(c) {
+  if (!c) return '';
+  let h = '';
+  if (c.confirmed.length) h += `<div class="chip-row">${c.confirmed.map(u => unitChip(u, false)).join('')}</div>`;
+  if (c.suggested.length) h += `<div class="chip-row"><span class="suggest-row-label">Suggested</span>${c.suggested.map(u => unitChip(u, true)).join('')}</div>`;
+  return h;
+}
+
+function refSpan(id, type, suggested) {
+  const cls = type === 'nmc' ? 'nmc-ref' : type === 'po' ? 'po-ref' : 'pare-ref';
+  return `<span class="${cls}${suggested ? ' ref-suggested' : ''} ref-link" title="${suggested ? 'Suggested: requires confirmation' : 'In the approved unit specification'}" onclick="showRefPopup('${id}','${type}')">${id}${suggested ? '?' : ''}</span>`;
+}
+
+function outcomeHTML(o, u) {
+  const nc = nmcConfirmed(o).map(n => refSpan(n, 'nmc', false)).join('');
+  const ns = nmcSuggested(o).map(n => refSpan(n, 'nmc', true)).join('');
+  const ps = poSuggested(o).map(p => refSpan(p, 'po', true)).join('');
+  const noNmc = !nc && !ns;
+  const needsConfirm = !nc && (ns || (o.nmcSuggested || []).length);
+  const poNote = u.placement && !(o.poSuggested || []).length ? '<span class="ref-none">Placement outcome: not mapped to programme outcomes</span>' : '';
+  return `<div class="outcome-item${needsConfirm ? ' outcome-unconfirmed' : ''}${noNmc && !needsConfirm ? ' outcome-flagged' : ''}">
+    <div class="outcome-cat">${o.specCode ? `<span class="spec-code">${esc(o.specCode)}</span> ` : ''}${esc(o.category)}</div>
+    <div class="outcome-text">${esc(o.text)}</div>
+    <div class="nmc-ref-row"><span class="ref-label">NMC</span>${nc}${ns}${noNmc ? '<span class="ref-none">none in specification</span>' : ''}</div>
+    <div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PO</span>${ps || poNote || '<span class="ref-none">none</span>'}</div>
+  </div>`;
 }
 
 function unitInfoGrid(u) {
   const fieldMap = { MH: 'Mental Health', CYP: 'Children & Young People' };
   const fieldsText = (u.fields || []).map(f => fieldMap[f] || f).join(' · ');
-  const discoveryItem = u.discovery
-    ? `<div class="unit-info-item"><span class="unit-info-label">Type</span><span class="unit-info-value unit-info-discovery">Discovery unit</span></div>`
-    : '';
-  const optionalItem = (u.code === 'NURS31342' || u.year === 4)
-    ? `<div class="unit-info-item"><span class="unit-info-label">Availability</span><span class="unit-info-value unit-info-optional">Optional / ${filters.pathway === 'mnurs' ? 'MNurs only' : 'Elective'}</span></div>`
-    : '';
+  const pw = u.pathways.length === 2 ? 'BNurs and MNurs' : u.pathways[0] === 'mnurs' ? 'MNurs only' : 'BNurs only';
   return `<div class="unit-info-grid">
-    <div class="unit-info-item"><span class="unit-info-label">Year of study</span><span class="unit-info-value">Year ${u.year}</span></div>
+    <div class="unit-info-item"><span class="unit-info-label">Year</span><span class="unit-info-value">Year ${u.year}</span></div>
     <div class="unit-info-item"><span class="unit-info-label">FHEQ level</span><span class="unit-info-value">Level ${u.level}</span></div>
     <div class="unit-info-item"><span class="unit-info-label">Credits</span><span class="unit-info-value">${u.credits}</span></div>
+    <div class="unit-info-item"><span class="unit-info-label">Semester</span><span class="unit-info-value">${esc(u.semester || '–')}</span></div>
+    <div class="unit-info-item"><span class="unit-info-label">Status</span><span class="unit-info-value status-${u.status}">${STATUS_LABEL[u.status]}${u.placement ? ' · Placement' : ''}</span></div>
+    <div class="unit-info-item"><span class="unit-info-label">Pathway</span><span class="unit-info-value">${pw}</span></div>
     <div class="unit-info-item"><span class="unit-info-label">Fields</span><span class="unit-info-value">${fieldsText}</span></div>
-    ${discoveryItem}
-    ${optionalItem}
+    <div class="unit-info-item"><span class="unit-info-label">Specification</span><span class="unit-info-value">${esc(u.spec.version || 'undated')}${u.spec.archiveOnly ? ' <span class="archive-tag">archive copy</span>' : ''}</span></div>
   </div>`;
 }
 
-function placementUnitNote() {
-  return '<p class="placement-note">Clinical placement unit: PARE mapping required; NMC and PO mapping not required.</p>';
+function notesHTML(u) {
+  return (u.notes || []).map(n => `<p class="unit-note">&#9888; ${esc(n)}</p>`).join('');
 }
 
-function renderPlacementMappingNote(codes = null) {
-  const suffix = codes ? ` Units in this view: ${codes}.` : '';
-  return `<div class="assess-note">${placementMappingMessage}${suffix}</div>`;
+function legendHTML() {
+  return `<div class="legend">
+    <span class="legend-item"><span class="nmc-ref">1.7</span> In the approved unit specification</span>
+    <span class="legend-item"><span class="nmc-ref ref-suggested">1.7?</span> Suggested: requires confirmation</span>
+    <label class="legend-toggle"><input type="checkbox" ${filters.suggested ? 'checked' : ''} onchange="filters.suggested=this.checked;render()"> Include suggested mappings</label>
+  </div>`;
 }
 
 /* ── Render dispatcher ────────────────────────────────── */
@@ -158,469 +207,239 @@ function render() {
   else if (currentView === 'pare')        renderPARE(c);
   else if (currentView === 'gaps')        renderGaps(c, fu);
   else if (currentView === 'assessments') renderAssessments(c, fu);
+  else if (currentView === 'foi')         renderFOI(c);
   else if (currentView === 'unit-detail') renderUnitDetail(c);
 }
 
+function statsBar(items) {
+  return `<div class="stats-bar">${items.map(([n, l, cls]) =>
+    `<div class="stat ${cls || ''}"><div class="stat-num">${n}</div><div class="stat-label">${l}</div></div>`).join('')}</div>`;
+}
+
 /* ── NMC Standards view ───────────────────────────────── */
-function renderNMC(c, fu) {
-  const mappedUnits = fu.filter(u => !isPlacementUnit(u));
-  const placementUnits = fu.filter(isPlacementUnit);
-  const cov = {};
-  mappedUnits.forEach(u => u.outcomes.forEach(o => (o.nmc || []).forEach(ref => {
-    if (!cov[ref]) cov[ref] = [];
-    if (!cov[ref].find(x => x.code === u.code)) cov[ref].push(u);
-  })));
-
-  const assessedCov = {};
-  mappedUnits.forEach(u => {
-    const idx = new Set();
-    (u.assessments || []).forEach(a => (a.assesses_outcomes || []).forEach(i => idx.add(i)));
-    u.outcomes.forEach((o, i) => {
-      if (!idx.has(i)) return;
-      (o.nmc || []).forEach(ref => {
-        if (!assessedCov[ref]) assessedCov[ref] = [];
-        if (!assessedCov[ref].find(x => x.code === u.code)) assessedCov[ref].push(u);
-      });
-    });
-  });
-
-  const mainStds = nmc.filter(s => typeof s.platform === 'number');
-  const annexStds = nmc.filter(s => s.platform === 'Annexe');
-  const covered = mainStds.filter(s => cov[s.id]?.length).length +
-                  annexStds.filter(s => cov[s.id]?.length).length;
-  const total = nmc.length;
-  const assessedCount = [...mainStds, ...annexStds].filter(s => assessedCov[s.id]?.length).length;
-
-  let html = `<div class="stats-bar">
-    <div class="stat"><div class="stat-num">${total}</div><div class="stat-label">NMC Proficiencies</div></div>
-    <div class="stat covered"><div class="stat-num">${covered}</div><div class="stat-label">Covered</div></div>
-    <div class="stat assessed"><div class="stat-num">${assessedCount}</div><div class="stat-label">Summatively Assessed</div></div>
-    <div class="stat gap"><div class="stat-num">${total - covered}</div><div class="stat-label">Gaps</div></div>
-    <div class="stat"><div class="stat-num">${mappedUnits.length}</div><div class="stat-label">Units shown</div></div>
+function stdItem(id, text, c) {
+  const st = statusOf(c);
+  return `<div class="std-item ${st === 'confirmed' ? 'covered' : st === 'suggested' ? 'unconfirmed' : 'gap'}">
+    <div class="std-row"><span class="std-id">${id}</span><span class="std-text">${esc(text)}</span>${BADGE[st]}</div>
+    ${chipRows(c)}
   </div>`;
-  if (placementUnits.length) {
-    html += renderPlacementMappingNote(placementUnits.map(u => u.code).join(', '));
-  }
+}
 
-  const platforms = [...new Set(mainStds.map(s => s.platform))].sort((a, b) => a - b);
-  platforms.forEach(p => {
+function renderNMC(c, fu) {
+  const cov = coverage(fu, 'nmc');
+  const counts = { confirmed: 0, suggested: 0, gap: 0 };
+  nmc.forEach(s => counts[statusOf(cov[s.id])]++);
+  let html = legendHTML() + statsBar([
+    [nmc.length, 'NMC proficiencies'], [counts.confirmed, 'Confirmed', 'covered'],
+    [counts.suggested, 'Requires confirmation', 'unconfirmed'], [counts.gap, 'Gaps', 'gap'], [fu.length, 'Units shown']]);
+  const mainStds = nmc.filter(s => typeof s.platform === 'number');
+  [...new Set(mainStds.map(s => s.platform))].sort((a, b) => a - b).forEach(p => {
     const stds = mainStds.filter(s => s.platform === p);
-    const pTitle = stds[0]?.platformTitle || '';
-    html += `<div class="section-hd">Platform ${p}: ${pTitle}</div>`;
-    stds.forEach(s => {
-      const taughtUnits = cov[s.id] || [];
-      const aUnits = assessedCov[s.id] || [];
-      const ok = taughtUnits.length > 0;
-      html += `<div class="std-item ${ok ? 'covered' : 'gap'}">
-        <div class="std-row">
-          <span class="std-id">${s.id}</span>
-          <span class="std-text">${s.text}</span>
-          <span class="badge ${ok ? 'badge-ok' : 'badge-gap'}">${ok ? 'covered' : 'gap'}</span>
-        </div>
-        ${ok ? `<div class="chip-row">${taughtUnits.map(unitChip).join('')}</div>` : ''}
-        ${aUnits.length ? `<div class="chip-row assessed-chip-row"><span class="assessed-row-label">Assessed by</span>${aUnits.map(unitChip).join('')}</div>` : ''}
-      </div>`;
-    });
+    html += `<div class="section-hd">Platform ${p}: ${esc(stds[0].platformTitle)}</div>`;
+    stds.forEach(s => html += stdItem(s.id, s.text, cov[s.id]));
   });
-
-  if (annexStds.length) {
-    html += `<div class="section-hd">Annexes</div>`;
-    annexStds.forEach(s => {
-      const taughtUnits = cov[s.id] || [];
-      const aUnits = assessedCov[s.id] || [];
-      const ok = taughtUnits.length > 0;
-      html += `<div class="std-item ${ok ? 'covered' : 'gap'}">
-        <div class="std-row">
-          <span class="std-id">${s.id}</span>
-          <span class="std-text">${s.text}</span>
-          <span class="badge ${ok ? 'badge-ok' : 'badge-gap'}">${ok ? 'covered' : 'gap'}</span>
-        </div>
-        ${ok ? `<div class="chip-row">${taughtUnits.map(unitChip).join('')}</div>` : ''}
-        ${aUnits.length ? `<div class="chip-row assessed-chip-row"><span class="assessed-row-label">Assessed by</span>${aUnits.map(unitChip).join('')}</div>` : ''}
-      </div>`;
-    });
+  const annex = nmc.filter(s => s.platform === 'Annexe');
+  if (annex.length) {
+    html += '<div class="section-hd">Annexes</div>';
+    annex.forEach(s => html += stdItem(s.id, s.text, cov[s.id]));
   }
-
   c.innerHTML = html;
 }
 
 /* ── Programme Outcomes view ──────────────────────────── */
 function renderProgramme(c, fu) {
-  const mappedUnits = fu.filter(u => !isPlacementUnit(u));
-  const placementUnits = fu.filter(isPlacementUnit);
-  const cov = {};
-  mappedUnits.forEach(u => u.outcomes.forEach(o => (o.po || []).forEach(ref => {
-    if (!cov[ref]) cov[ref] = [];
-    if (!cov[ref].find(x => x.code === u.code)) cov[ref].push(u);
-  })));
-
-  const assessedCov = {};
-  mappedUnits.forEach(u => {
-    const idx = new Set();
-    (u.assessments || []).forEach(a => (a.assesses_outcomes || []).forEach(i => idx.add(i)));
-    u.outcomes.forEach((o, i) => {
-      if (!idx.has(i)) return;
-      (o.po || []).forEach(ref => {
-        if (!assessedCov[ref]) assessedCov[ref] = [];
-        if (!assessedCov[ref].find(x => x.code === u.code)) assessedCov[ref].push(u);
-      });
-    });
+  const cov = coverage(fu, 'po');
+  const pos = programme.filter(p => p.programme === 'BNurs' || filters.pathway === 'mnurs');
+  const counts = { confirmed: 0, suggested: 0, gap: 0 };
+  pos.forEach(p => counts[statusOf(cov[p.id])]++);
+  let html = legendHTML() +
+    '<div class="assess-note">Unit specifications do not map their outcomes to programme outcomes, so every link here is a suggestion that requires confirmation. MNurs programme outcomes (MA1 to MD7) are shown for the MNurs pathway.</div>' +
+    statsBar([[pos.length, 'Programme outcomes'], [counts.suggested, 'Suggested only', 'unconfirmed'], [counts.gap, 'Gaps', 'gap'], [fu.length, 'Units shown']]);
+  [...new Set(pos.map(p => p.category))].forEach(cat => {
+    const list = pos.filter(p => p.category === cat);
+    html += `<div class="section-hd">${list[0].programme === 'MNurs' ? 'MNurs ' : 'BNurs '}${cat.replace('M', '')}: ${esc(list[0].categoryTitle.replace('MNurs: ', ''))}</div>`;
+    list.forEach(p => html += stdItem(p.id, p.text, cov[p.id]));
   });
-
-  const covered = programme.filter(p => cov[p.id]?.length).length;
-  const assessedCount = programme.filter(p => assessedCov[p.id]?.length).length;
-
-  let html = `<div class="stats-bar">
-    <div class="stat"><div class="stat-num">${programme.length}</div><div class="stat-label">Programme Outcomes</div></div>
-    <div class="stat covered"><div class="stat-num">${covered}</div><div class="stat-label">Covered</div></div>
-    <div class="stat assessed"><div class="stat-num">${assessedCount}</div><div class="stat-label">Summatively Assessed</div></div>
-    <div class="stat gap"><div class="stat-num">${programme.length - covered}</div><div class="stat-label">Gaps</div></div>
-    <div class="stat"><div class="stat-num">${mappedUnits.length}</div><div class="stat-label">Units shown</div></div>
-  </div>`;
-  if (placementUnits.length) {
-    html += renderPlacementMappingNote(placementUnits.map(u => u.code).join(', '));
-  }
-
-  const cats = [...new Set(programme.map(p => p.category))];
-  cats.forEach(cat => {
-    const pos = programme.filter(p => p.category === cat);
-    const catTitle = pos[0]?.categoryTitle || '';
-    html += `<div class="section-hd">Category ${cat}: ${catTitle}</div>`;
-    pos.forEach(p => {
-      const taughtUnits = cov[p.id] || [];
-      const aUnits = assessedCov[p.id] || [];
-      const ok = taughtUnits.length > 0;
-      html += `<div class="std-item ${ok ? 'covered' : 'gap'}">
-        <div class="std-row">
-          <span class="std-id">${p.id}</span>
-          <span class="std-text">${p.text}</span>
-          <span class="badge ${ok ? 'badge-ok' : 'badge-gap'}">${ok ? 'covered' : 'gap'}</span>
-        </div>
-        ${ok ? `<div class="chip-row">${taughtUnits.map(unitChip).join('')}</div>` : ''}
-        ${aUnits.length ? `<div class="chip-row assessed-chip-row"><span class="assessed-row-label">Assessed by</span>${aUnits.map(unitChip).join('')}</div>` : ''}
-      </div>`;
-    });
-  });
-
   c.innerHTML = html;
 }
 
 /* ── Units Overview ───────────────────────────────────── */
-function renderUnits(c, fu) {
-  if (!fu.length) {
-    c.innerHTML = '<div class="empty"><p>No units match the current filters.</p></div>';
-    return;
-  }
+function unitCard(u, opts = {}) {
+  return `<div class="unit-card">
+    <div class="unit-card-hd">
+      <div class="unit-code">${u.code}</div>
+      <div class="unit-title">${esc(u.title)}</div>
+      ${unitInfoGrid(u)}
+    </div>
+    <div class="unit-card-body">
+      ${notesHTML(u)}
+      ${u.outcomes.map(o => outcomeHTML(o, u)).join('')}
+      <div class="assessment-block"><strong>Assessment (as stated in the unit specification):</strong><pre class="assess-pre">${esc(u.assessment) || 'Not stated'}</pre></div>
+      ${opts.full ? fullSpecHTML(u) : ''}
+    </div>
+  </div>`;
+}
 
-  const maxYear = filters.pathway === 'mnurs' ? 4 : 3;
-  let html = '';
-  for (let yr = 1; yr <= maxYear; yr++) {
+function renderUnits(c, fu) {
+  if (!fu.length) { c.innerHTML = '<div class="empty"><p>No units match the current filters.</p></div>'; return; }
+  let html = legendHTML();
+  for (let yr = 1; yr <= 4; yr++) {
     const yUnits = fu.filter(u => u.year === yr);
     if (!yUnits.length) continue;
     html += `<div class="section-hd">Year ${yr} – Level ${yr + 3}</div>`;
-    yUnits.forEach(u => {
-      const assessText = (u.assessments || []).map(a =>
-        `${a.type}${a.length ? ' — ' + a.length : ''}`).join(' &amp; ');
-
-      html += `<div class="unit-card">
-        <div class="unit-card-hd">
-          <div class="unit-code">${u.code}</div>
-          <div class="unit-title">${u.title}</div>
-          ${unitInfoGrid(u)}
-        </div>
-        <div class="unit-card-body">
-          ${u.note ? `<p style="font-size:0.8rem;color:#7a5200;background:#fff3cd;border-radius:4px;padding:0.4rem 0.6rem;margin-bottom:0.6rem">${u.note}</p>` : ''}
-          ${isPlacementUnit(u) ? placementUnitNote() : ''}
-          ${u.outcomes.map(o => {
-            const nmcRefs = isPlacementUnit(u) ? '' : (o.nmc || []).map(n => `<span class="nmc-ref ref-link" onclick="showRefPopup('${n}','nmc')">${n}</span>`).join('');
-            const poRefs  = isPlacementUnit(u) ? '' : (o.po  || []).map(p => `<span class="po-ref ref-link" onclick="showRefPopup('${p}','po')">${p}</span>`).join('');
-            const pareRefs = (o.pare || []).map(p => `<span class="pare-ref ref-link" onclick="showRefPopup('${p}','pare')">${p}</span>`).join('');
-            return `<div class="outcome-item${o.flag_missing_nmc && !isPlacementUnit(u) ? ' outcome-flagged' : ''}">
-              <div class="outcome-cat">${o.category}</div>
-              <div class="outcome-text">${o.text}</div>
-              ${outcomeFlags(o, u)}
-              ${nmcRefs ? `<div class="nmc-ref-row"><span class="ref-label">NMC</span>${nmcRefs}</div>` : ''}
-              ${poRefs  ? `<div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PO</span>${poRefs}</div>`  : ''}
-              ${pareRefs  ? `<div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PARE</span>${pareRefs}</div>`  : ''}
-            </div>`;
-          }).join('')}
-          <div class="assessment-block"><strong>Assessment:</strong> ${assessText || 'See unit specification'}</div>
-        </div>
-      </div>`;
-    });
+    yUnits.forEach(u => html += unitCard(u));
   }
-
   c.innerHTML = html;
 }
 
-/* ── PARE Proficiencies view ──────────────────────────── */
+/* ── PARE view ────────────────────────────────────────── */
 function renderPARE(c) {
-  const placementUnits = getPlacementUnits();
-  const pareMap = {};
-  
-  // Map PARE proficiencies to placement units
-  placementUnits.forEach(u => {
-    u.outcomes.forEach(o => {
-      (o.pare || []).forEach(p => {
-        if (!pareMap[p]) pareMap[p] = [];
-        if (!pareMap[p].find(x => x.code === u.code)) pareMap[p].push(u);
-      });
+  const pl = units.filter(u => u.placement && inPathway(u));
+  let html = statsBar([[pare.length, 'PARE proficiencies'], [0, 'Mapped', 'covered'], [pare.length, 'Not yet mapped', 'unconfirmed'], [pl.length, 'Placement units']]);
+  html += `<div class="assess-note">PARE proficiencies have not yet been mapped to placement units. The placement unit specifications map their outcomes directly to the NMC proficiencies instead (see NMC Standards). Placement units on this pathway: ${pl.map(u => unitChip(u)).join(' ')}</div>`;
+  [...new Set(pare.map(p => p.category))].forEach(cat => {
+    html += `<div class="section-hd">${esc(cat)}</div>`;
+    pare.filter(p => p.category === cat).forEach(p => {
+      html += `<div class="std-item unconfirmed"><div class="std-row"><span class="std-id">${p.id}</span><span class="std-text">${esc(p.title)}</span>${BADGE.suggested.replace('requires confirmation', 'not yet mapped')}</div></div>`;
     });
   });
-
-  const covered = Object.keys(pareMap).length;
-  const total = pare.length;
-
-  let html = `<div class="stats-bar">
-    <div class="stat"><div class="stat-num">${total}</div><div class="stat-label">PARE Proficiencies</div></div>
-    <div class="stat covered"><div class="stat-num">${covered}</div><div class="stat-label">Covered</div></div>
-    <div class="stat gap"><div class="stat-num">${total - covered}</div><div class="stat-label">Gaps</div></div>
-    <div class="stat"><div class="stat-num">${placementUnits.length}</div><div class="stat-label">Placement units shown</div></div>
-  </div>`;
-  html += renderPlacementMappingNote();
-
-  const categories = [...new Set(pare.map(p => p.category))];
-  categories.forEach(cat => {
-    const pareInCat = pare.filter(p => p.category === cat);
-    html += `<div class="section-hd">${cat}</div>`;
-    pareInCat.forEach(p => {
-      const taughtUnits = pareMap[p.id] || [];
-      const ok = taughtUnits.length > 0;
-      html += `<div class="std-item ${ok ? 'covered' : 'gap'}">
-        <div class="std-row">
-          <span class="std-id">${p.id}</span>
-          <span class="std-text">${p.title}</span>
-          <span class="badge ${ok ? 'badge-ok' : 'badge-gap'}">${ok ? 'covered' : 'gap'}</span>
-        </div>
-        ${ok ? `<div class="chip-row">${taughtUnits.map(unitChip).join('')}</div>` : ''}
-      </div>`;
-    });
-  });
-
   c.innerHTML = html;
 }
 
 /* ── Coverage Gaps view ───────────────────────────────── */
 function renderGaps(c, fu) {
-  const mappedUnits = fu.filter(u => !isPlacementUnit(u));
-  const nmcCov = new Set();
-  const poCov  = new Set();
-  mappedUnits.forEach(u => u.outcomes.forEach(o => {
-    (o.nmc || []).forEach(n => nmcCov.add(n));
-    (o.po  || []).forEach(p => poCov.add(p));
-  }));
-
-  const nmcGaps = nmc.filter(s => !nmcCov.has(s.id));
-  const poGaps  = programme.filter(p => !poCov.has(p.id));
-
-  let html = `<div class="stats-bar">
-    <div class="stat gap"><div class="stat-num">${nmcGaps.length}</div><div class="stat-label">NMC Gaps</div></div>
-    <div class="stat gap"><div class="stat-num">${poGaps.length}</div><div class="stat-label">Programme Outcome Gaps</div></div>
-    <div class="stat covered"><div class="stat-num">${nmc.length - nmcGaps.length}</div><div class="stat-label">NMC Covered</div></div>
-    <div class="stat"><div class="stat-num">${mappedUnits.length}</div><div class="stat-label">Units in view</div></div>
-  </div>`;
-
-  if (nmcGaps.length === 0 && poGaps.length === 0) {
-    html += '<div class="empty"><p>No coverage gaps for the current filter selection. All standards are addressed.</p></div>';
-  } else {
-    if (nmcGaps.length) {
-      html += `<div class="section-hd">Uncovered NMC Standards (${nmcGaps.length})</div>`;
-      const platforms = [...new Set(nmcGaps.map(s => s.platform))];
-      platforms.forEach(p => {
-        const gaps = nmcGaps.filter(s => s.platform === p);
-        const pTitle = typeof p === 'number' ? `Platform ${p}: ${gaps[0]?.platformTitle}` : `${gaps[0]?.platformTitle}`;
-        html += `<div class="subsection-hd">${pTitle}</div>`;
-        gaps.forEach(s => {
-          html += `<div class="std-item gap">
-            <div class="std-row">
-              <span class="std-id">${s.id}</span>
-              <span class="std-text">${s.text}</span>
-              <span class="badge badge-gap">gap</span>
-            </div>
-          </div>`;
-        });
-      });
-    }
-
-    if (poGaps.length) {
-      html += `<div class="section-hd" style="margin-top:2rem">Uncovered Programme Outcomes (${poGaps.length})</div>`;
-      const cats = [...new Set(poGaps.map(p => p.category))];
-      cats.forEach(cat => {
-        const gaps = poGaps.filter(p => p.category === cat);
-        html += `<div class="subsection-hd">Category ${cat}: ${gaps[0]?.categoryTitle}</div>`;
-        gaps.forEach(p => {
-          html += `<div class="std-item gap">
-            <div class="std-row">
-              <span class="std-id">${p.id}</span>
-              <span class="std-text">${p.text}</span>
-              <span class="badge badge-gap">gap</span>
-            </div>
-          </div>`;
-        });
-      });
-    }
-  }
-
+  const ncov = coverage(fu, 'nmc');
+  const pcov = coverage(fu, 'po');
+  const pos = programme.filter(p => p.programme === 'BNurs' || filters.pathway === 'mnurs');
+  const nGap = nmc.filter(s => statusOf(ncov[s.id]) === 'gap');
+  const nSug = nmc.filter(s => statusOf(ncov[s.id]) === 'suggested');
+  const pGap = pos.filter(p => statusOf(pcov[p.id]) === 'gap');
+  const unconfirmedUnits = fu.filter(u => u.outcomes.some(o => !(o.nmc || []).length));
+  let html = legendHTML() + statsBar([
+    [nGap.length, 'NMC: no mapping', 'gap'], [nSug.length, 'NMC: suggested only', 'unconfirmed'],
+    [pGap.length, 'Programme outcome gaps', 'gap'], [unconfirmedUnits.length, 'Units with unconfirmed outcomes', 'unconfirmed']]);
+  const list = (title, arr, badge) => arr.length ? `<div class="section-hd">${title} (${arr.length})</div>` +
+    arr.map(s => `<div class="std-item ${badge === 'gap' ? 'gap' : 'unconfirmed'}"><div class="std-row"><span class="std-id">${s.id}</span><span class="std-text">${esc(s.text)}</span>${BADGE[badge]}</div>${chipRows(ncov[s.id] || pcov[s.id])}</div>`).join('') : '';
+  html += list('NMC proficiencies with no mapping at all', nGap, 'gap');
+  html += list('NMC proficiencies covered only by suggested mappings', nSug, 'suggested');
+  html += list('Programme outcomes with no mapping', pGap, 'gap');
+  html += `<div class="section-hd">Units whose specification gives no NMC references for some outcomes (${unconfirmedUnits.length})</div>`;
+  html += '<div class="chip-row" style="padding:0.5rem 0">' + unconfirmedUnits.map(u => {
+    const n = u.outcomes.filter(o => !(o.nmc || []).length).length;
+    return `<span title="${n} of ${u.outcomes.length} outcomes have no NMC refs in the specification">${unitChip(u, true)}</span>`;
+  }).join('') + '</div>';
   c.innerHTML = html;
 }
 
-/* ── Assessment Map view ──────────────────────────────── */
+/* ── Assessment view ──────────────────────────────────── */
 function renderAssessments(c, fu) {
-  const unitsWithData = fu.filter(u =>
-    (u.assessments || []).some(a => (a.assesses_outcomes || []).length > 0)
-  );
-
-  let totalAssessed = 0, totalTaught = 0;
-  unitsWithData.forEach(u => {
-    const idx = new Set();
-    (u.assessments || []).forEach(a => (a.assesses_outcomes || []).forEach(i => idx.add(i)));
-    totalAssessed += idx.size;
-    totalTaught += u.outcomes.length - idx.size;
+  let html = '<div class="assess-note">Assessment details exactly as stated in each approved unit specification. The specifications do not state which individual outcomes each assessment task covers.</div>';
+  html += '<table class="struct-table"><thead><tr><th>Unit</th><th>Year</th><th>Credits</th><th>Status</th><th>Assessment</th><th>Spec version</th></tr></thead><tbody>';
+  fu.forEach(u => {
+    html += `<tr><td>${unitChip(u)} ${esc(u.title)}</td><td>${u.year}</td><td>${u.credits}</td><td>${STATUS_LABEL[u.status]}</td><td><pre class="assess-pre">${esc(u.assessment) || 'Not stated'}</pre></td><td>${esc(u.spec.version)}</td></tr>`;
   });
-
-  let html = `<div class="stats-bar">
-    <div class="stat"><div class="stat-num">${unitsWithData.length}</div><div class="stat-label">Units mapped</div></div>
-    <div class="stat assessed"><div class="stat-num">${totalAssessed}</div><div class="stat-label">Outcomes assessed</div></div>
-    <div class="stat"><div class="stat-num">${totalTaught}</div><div class="stat-label">Outcomes taught only</div></div>
-    <div class="stat"><div class="stat-num">${fu.length - unitsWithData.length}</div><div class="stat-label">Units pending data</div></div>
-  </div>
-  <div class="assess-note">Constructive alignment view: which learning outcomes are summatively assessed versus taught or formatively assessed only. Units without assessment mapping data are excluded.</div>`;
-
-  if (!unitsWithData.length) {
-    html += '<div class="empty"><p>No assessment mapping data available for the current filter selection.</p></div>';
-    c.innerHTML = html;
-    return;
-  }
-
-  const maxYear = filters.pathway === 'mnurs' ? 4 : 3;
-  for (let yr = 1; yr <= maxYear; yr++) {
-    const yUnits = unitsWithData.filter(u => u.year === yr);
-    if (!yUnits.length) continue;
-    html += `<div class="section-hd">Year ${yr}</div>`;
-    yUnits.forEach(u => {
-      const assessedIdx = new Set();
-      (u.assessments || []).forEach(a => (a.assesses_outcomes || []).forEach(i => assessedIdx.add(i)));
-
-      html += `<div class="unit-card">
-        <div class="unit-card-hd">
-          <div class="unit-code">${u.code}</div>
-          <div class="unit-title">${u.title}</div>
-          ${unitInfoGrid(u)}
-        </div>
-        <div class="unit-card-body">`;
-
-      (u.assessments || []).forEach(a => {
-        const loCount = (a.assesses_outcomes || []).length;
-        html += `<div class="assess-method-row">
-          <span class="assess-method-label">Assessment</span>
-          <span class="assess-method-text">${a.type}${a.length ? ' — ' + a.length : ''}</span>
-          ${a.weight ? `<span class="assess-weight-badge">${a.weight}%</span>` : ''}
-          ${loCount ? `<span class="lo-count-chip">Assesses ${loCount} LO${loCount !== 1 ? 's' : ''}</span>` : ''}
-        </div>`;
-      });
-
-      u.outcomes.forEach((o, i) => {
-        const isAssessed = assessedIdx.has(i);
-        const nmcRefs = isPlacementUnit(u) ? '' : (o.nmc || []).map(n => `<span class="nmc-ref ref-link" onclick="showRefPopup('${n}','nmc')">${n}</span>`).join('');
-        const poRefs  = isPlacementUnit(u) ? '' : (o.po  || []).map(p => `<span class="po-ref ref-link" onclick="showRefPopup('${p}','po')">${p}</span>`).join('');
-        const pareRefs = (o.pare || []).map(p => `<span class="pare-ref ref-link" onclick="showRefPopup('${p}','pare')">${p}</span>`).join('');
-        html += `<div class="outcome-item ${isAssessed ? 'assessed-outcome' : 'taught-outcome'}${o.flag_missing_nmc && !isPlacementUnit(u) ? ' outcome-flagged' : ''}">
-          <div class="outcome-cat">${o.category}</div>
-          <div class="outcome-text">${o.text}
-            <span class="outcome-status-tag ${isAssessed ? 'assessed-tag' : 'taught-tag'}">${isAssessed ? 'Summatively assessed' : 'Taught / formative'}</span>
-          </div>
-          ${outcomeFlags(o, u)}
-          ${nmcRefs ? `<div class="nmc-ref-row"><span class="ref-label">NMC</span>${nmcRefs}</div>` : ''}
-          ${poRefs  ? `<div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PO</span>${poRefs}</div>` : ''}
-          ${pareRefs  ? `<div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PARE</span>${pareRefs}</div>` : ''}
-        </div>`;
-      });
-
-      html += `</div></div>`;
-    });
-  }
-
-  c.innerHTML = html;
+  c.innerHTML = html + '</tbody></table>';
 }
 
-/* ── Unit Detail view ─────────────────────────────────── */
+/* ── Unit Detail ──────────────────────────────────────── */
+function fullSpecHTML(u) {
+  const ch = u.contactHours || {};
+  const chText = [['lectures', 'Lectures'], ['practicals', 'Practical classes & workshops'], ['tutorials', 'Tutorials'], ['independent', 'Independent study'], ['notional', 'Notional hours'], ['ects', 'ECTS']]
+    .filter(([k]) => ch[k]).map(([k, l]) => `${l}: ${ch[k]}`).join(' · ');
+  const block = (t, body) => body ? `<div class="spec-block"><div class="spec-block-hd">${t}</div><div class="spec-block-body">${esc(body)}</div></div>` : '';
+  return `<div class="spec-detail">
+    ${block('Aims', u.aims)}
+    ${block('Brief description', u.description)}
+    ${u.indicativeContent ? block('Indicative content', u.indicativeContent) : '<div class="spec-block"><div class="spec-block-hd">Indicative content</div><div class="spec-block-body muted">No separate indicative content section in this specification; see the brief description.</div></div>'}
+    ${block('Learning and teaching processes', u.teaching)}
+    ${chText ? block('Contact and study hours', chText) : ''}
+    ${block('Unit lead (specification)', u.spec.lead)}
+    ${block('Source document', u.spec.file + (u.spec.archiveOnly ? ' (archive copy)' : ''))}
+  </div>`;
+}
+
 function renderUnitDetail(c) {
   const u = units.find(x => x.code === selectedUnit);
   if (!u) { c.innerHTML = '<div class="empty"><p>Unit not found.</p></div>'; return; }
+  const backLabels = { nmc: 'NMC Standards', programme: 'Programme Outcomes', units: 'Units Overview', pare: 'PARE Proficiencies', gaps: 'Coverage Gaps', assessments: 'Assessments', foi: 'Information Request' };
+  c.innerHTML = `<div class="unit-detail-nav"><button class="back-btn" onclick="goBack()">&#8592; ${backLabels[previousView] || 'Back'}</button></div>` +
+    legendHTML() + unitCard(u, { full: true });
+}
 
-  const backLabels = {
-    nmc: 'NMC Standards', programme: 'Programme Outcomes',
-    units: 'Units Overview', pare: 'PARE Proficiencies', gaps: 'Coverage Gaps',
-    assessments: 'Assessment Map'
-  };
-  const backLabel = backLabels[previousView] || 'Back';
+/* ── Information request view (integrated master's) ───── */
+function renderFOI(c) {
+  const mn = units.filter(u => inPathway(u, 'mnurs'));
+  const p = progInfo;
+  let h = `<div class="foi-actions no-print"><button class="back-btn" onclick="window.print()">&#128424; Print / save as PDF</button>
+    <span class="muted">MNurs (integrated master's) pathway. Suggested mappings ${filters.suggested ? 'are included and marked "requires confirmation"' : 'are hidden'}.</span></div>`;
+  h += `<div class="foi-doc">
+  <h2>Integrated master's nursing programme: information summary</h2>
+  <p><strong>${esc(p.title)}</strong><br>${esc(p.codes)}<br>Accreditation: ${esc(p.accreditation)}<br>${esc(p.awards)}</p>
+  <p class="muted">Sources: ${(p.sources || []).map(s => `${esc(s.doc)} (${esc(s.date)})`).join('; ')}.</p>
+  <p class="unit-note">&#9888; ${esc(p.structureWarning)}</p>
 
-  const assessText = (u.assessments || []).map(a =>
-    `${a.type}${a.length ? ' — ' + a.length : ''}`).join(' &amp; ');
+  <h3>1. Programme structure</h3>
+  <p>${esc(p.coreStatement)}</p><p>${esc(p.mnursStatement)}</p>`;
+  for (let yr = 1; yr <= 4; yr++) {
+    const yu = mn.filter(u => u.year === yr);
+    const total = yu.filter(u => u.status !== 'discovery').reduce((a, u) => a + (u.credits || 0), 0);
+    h += `<h4>Year ${yr} (FHEQ Level ${yr + 3})</h4><table class="struct-table"><thead><tr><th>Code</th><th>Unit</th><th>Level</th><th>Credits</th><th>Semester</th><th>Core / optional</th><th>Assessment (summary)</th></tr></thead><tbody>`;
+    yu.forEach(u => {
+      const firstLine = (u.assessment || '').split('\n').slice(0, 3).join(' ');
+      h += `<tr><td>${u.code}</td><td>${esc(u.title)}${u.placement ? ' <span class="muted">(placement)</span>' : ''}</td><td>${u.level}</td><td>${u.credits}</td><td>${esc(u.semester)}</td><td>${u.status === 'discovery' ? 'Optional (discovery)' : 'Core'}</td><td class="small">${esc(firstLine)}</td></tr>`;
+    });
+    h += `</tbody></table><p class="muted small">Core credits listed: ${total}${yr === 2 ? ' plus two 10-credit discovery units (or one discovery unit and one UCIL unit)' : ''}. 0-credit units are professional development requirements.</p>`;
+  }
 
-  let html = `<div class="unit-detail-nav">
-    <button class="back-btn" onclick="goBack()">&#8592; ${backLabel}</button>
-  </div>
-  <div class="unit-card">
-    <div class="unit-card-hd">
-      <div class="unit-code">${u.code}</div>
-      <div class="unit-title">${u.title}</div>
-      ${unitInfoGrid(u)}
-    </div>
-    <div class="unit-card-body">
-      ${u.note ? `<p style="font-size:0.8rem;color:#7a5200;background:#fff3cd;border-radius:4px;padding:0.4rem 0.6rem;margin-bottom:0.6rem">${u.note}</p>` : ''}
-      ${isPlacementUnit(u) ? placementUnitNote() : ''}
-      ${u.outcomes.map(o => {
-        const nmcRefs = isPlacementUnit(u) ? '' : (o.nmc || []).map(n => `<span class="nmc-ref ref-link" onclick="showRefPopup('${n}','nmc')">${n}</span>`).join('');
-        const poRefs  = isPlacementUnit(u) ? '' : (o.po  || []).map(p => `<span class="po-ref ref-link" onclick="showRefPopup('${p}','po')">${p}</span>`).join('');
-        const pareRefs = (o.pare || []).map(p => `<span class="pare-ref ref-link" onclick="showRefPopup('${p}','pare')">${p}</span>`).join('');
-        return `<div class="outcome-item${o.flag_missing_nmc && !isPlacementUnit(u) ? ' outcome-flagged' : ''}">
-          <div class="outcome-cat">${o.category}</div>
-          <div class="outcome-text">${o.text}</div>
-          ${outcomeFlags(o, u)}
-          ${nmcRefs ? `<div class="nmc-ref-row"><span class="ref-label">NMC</span>${nmcRefs}</div>` : ''}
-          ${poRefs  ? `<div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PO</span>${poRefs}</div>` : ''}
-          ${pareRefs  ? `<div class="nmc-ref-row" style="margin-top:0.2rem"><span class="ref-label">PARE</span>${pareRefs}</div>` : ''}
-        </div>`;
-      }).join('')}
-      <div class="assessment-block"><strong>Assessment:</strong> ${assessText || 'See unit specification'}</div>
-    </div>
-  </div>`;
+  const l67 = mn.filter(u => u.level >= 6);
+  h += `<h3>2. Unit specifications: Level 6 and Level 7 units</h3>`;
+  l67.forEach(u => {
+    h += `<div class="foi-unit"><h4>${u.code} ${esc(u.title)}</h4>
+      <p class="small">Level ${u.level} · ${u.credits} credits · ${u.status === 'discovery' ? 'Optional' : 'Core'} (${u.pathways.length === 2 ? 'BNurs and MNurs' : 'MNurs only'}) · Specification: ${esc(u.spec.version)}${u.spec.archiveOnly ? ' (archive copy)' : ''}</p>
+      ${notesHTML(u)}
+      <p><strong>Learning outcomes</strong></p><ol class="foi-ilos">${u.outcomes.map(o =>
+        `<li>${o.specCode ? `<strong>${esc(o.specCode)}</strong> ` : ''}${esc(o.text)} ${nmcConfirmed(o).length ? `<span class="small">[NMC ${nmcConfirmed(o).join(', ')}]</span>` : ''}${nmcSuggested(o).length ? ` <span class="small sugg-text">[suggested NMC ${nmcSuggested(o).join(', ')}: requires confirmation]</span>` : ''}</li>`).join('')}</ol>
+      ${fullSpecHTML(u)}
+      <div class="spec-block"><div class="spec-block-hd">Assessment</div><pre class="assess-pre">${esc(u.assessment)}</pre></div></div>`;
+  });
 
-  c.innerHTML = html;
+  const cov = coverage(mn, 'nmc');
+  h += `<h3>3. Mapping to NMC Platform 5 and Platform 6</h3>
+    <p class="small">Confirmed = the NMC reference is printed against a learning outcome in the approved unit specification. Suggested = drafted from the outcome wording and requires confirmation by the programme team.</p>
+    <table class="struct-table"><thead><tr><th>Proficiency</th><th>Confirmed in unit specifications</th><th>Suggested (requires confirmation)</th></tr></thead><tbody>`;
+  nmc.filter(s => s.platform === 5 || s.platform === 6).forEach(s => {
+    const cc = cov[s.id] || { confirmed: [], suggested: [] };
+    const fmt = arr => arr.map(u => `${u.code} (L${u.level})`).join(', ') || '–';
+    h += `<tr class="${statusOf(cc) === 'confirmed' ? '' : statusOf(cc) === 'suggested' ? 'row-unconfirmed' : 'row-gap'}"><td><strong>${s.id}</strong> ${esc(s.text)}</td><td>${fmt(cc.confirmed)}</td><td class="sugg-text">${fmt(cc.suggested)}</td></tr>`;
+  });
+  h += '</tbody></table>';
+
+  const l7p = mn.filter(u => ['NURS41000', 'NURS41010'].includes(u.code));
+  h += `<h3>4. Level 7 project and placement</h3><p>The approved documents held for these are the unit specifications below. Module handbooks and placement guidance are separate documents and are not included here.</p>`;
+  l7p.forEach(u => {
+    h += `<div class="foi-unit"><h4>${u.code} ${esc(u.title)} (${u.credits} credits, Level ${u.level})</h4>${fullSpecHTML(u)}<div class="spec-block"><div class="spec-block-hd">Assessment</div><pre class="assess-pre">${esc(u.assessment)}</pre></div></div>`;
+  });
+  h += '</div>';
+  c.innerHTML = h;
 }
 
 /* ── Reference popup ──────────────────────────────────── */
 function showRefPopup(id, type) {
   const body = document.getElementById('ref-modal-body');
-  let item, subtitle, labelClass;
-
+  let item, subtitle, labelClass, label;
   if (type === 'nmc') {
-    item = nmc.find(s => s.id === id);
-    if (!item) return;
-    const pNum = typeof item.platform === 'number';
-    subtitle = pNum
-      ? `Platform ${item.platform}: ${item.platformTitle}`
-      : item.platformTitle;
-    labelClass = 'popup-label-nmc';
+    item = nmc.find(s => s.id === id); if (!item) return;
+    subtitle = typeof item.platform === 'number' ? `Platform ${item.platform}: ${item.platformTitle}` : item.platformTitle;
+    labelClass = 'popup-label-nmc'; label = 'NMC Standard';
   } else if (type === 'po') {
-    item = programme.find(p => p.id === id);
-    if (!item) return;
-    subtitle = `Category ${item.category}: ${item.categoryTitle}`;
-    labelClass = 'popup-label-po';
-  } else if (type === 'pare') {
-    item = pare.find(p => p.id === id);
-    if (!item) return;
-    subtitle = item.category;
-    labelClass = 'popup-label-pare';
+    item = programme.find(p => p.id === id); if (!item) return;
+    subtitle = item.categoryTitle; labelClass = 'popup-label-po'; label = `${item.programme} Programme Outcome`;
+  } else {
+    item = pare.find(p => p.id === id); if (!item) return;
+    subtitle = item.category; labelClass = 'popup-label-pare'; label = 'PARE Proficiency';
   }
-
-  body.innerHTML = `
-    <div class="popup-label ${labelClass}">${type === 'nmc' ? 'NMC Standard' : type === 'po' ? 'Programme Outcome' : 'PARE Proficiency'}</div>
-    <div class="popup-id">${item.id}</div>
-    <div class="popup-subtitle">${subtitle}</div>
-    <div class="popup-text">${item.text || item.title}</div>`;
-
+  body.innerHTML = `<div class="popup-label ${labelClass}">${label}</div><div class="popup-id">${item.id}</div>
+    <div class="popup-subtitle">${esc(subtitle)}</div><div class="popup-text">${esc(item.text || item.title)}</div>`;
   document.getElementById('ref-modal').classList.add('active');
 }
 
@@ -633,19 +452,14 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') document.getElementById('ref-modal').classList.remove('active');
 });
 
-/* ── Filter event wiring ──────────────────────────────── */
+/* ── Filter wiring ────────────────────────────────────── */
 document.querySelectorAll('.filter-btn').forEach(btn => {
   btn.addEventListener('click', function () {
     const ft = this.dataset.filter;
     document.querySelectorAll(`.filter-btn[data-filter="${ft}"]`).forEach(b => b.classList.remove('active'));
     this.classList.add('active');
     filters[ft] = this.dataset.value;
-    
-    // If pathway changed, update Year 4 visibility
-    if (ft === 'pathway') {
-      updateYear4Visibility();
-    }
-    
+    if (ft === 'pathway') updateYear4Visibility();
     render();
   });
 });
